@@ -69,6 +69,7 @@ jobs:
             org.opencontainers.image.licenses=cc-by-sa-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
       - name: Build root image
+        id: build-root
         uses: docker/build-push-action@v7
         with:
           push: true
@@ -93,6 +94,7 @@ jobs:
             org.opencontainers.image.licenses=CC-BY-SA-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
       - name: Build dev image
+        id: build-dev
         uses: docker/build-push-action@v7
         with:
           push: true
@@ -117,6 +119,7 @@ jobs:
             org.opencontainers.image.licenses=CC-BY-SA-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
       - name: Build rootless image
+        id: build-rootless
         uses: docker/build-push-action@v7
         with:
           push: true
