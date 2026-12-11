@@ -21,6 +21,12 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 jobs:
   build:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       matrix:
         include:
@@ -93,6 +99,12 @@ jobs:
             org.opencontainers.image.description=Dovecot IMAP servers running as root
             org.opencontainers.image.licenses=CC-BY-SA-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
+      - name: Attest root image
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ vars.REGISTRY }}/dovecot
+          subject-digest: ${{ steps.build-root.outputs.digest }}
+          push-to-registry: true
       - name: Build dev image
         id: build-dev
         uses: docker/build-push-action@v7
@@ -118,6 +130,12 @@ jobs:
             org.opencontainers.image.description=Dovecot IMAP server image running rootless, for development and debugging purposes
             org.opencontainers.image.licenses=CC-BY-SA-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
+      - name: Attest dev image
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ vars.REGISTRY }}/dovecot
+          subject-digest: ${{ steps.build-dev.outputs.digest }}
+          push-to-registry: true
       - name: Build rootless image
         id: build-rootless
         uses: docker/build-push-action@v7
@@ -144,6 +162,12 @@ jobs:
             org.opencontainers.image.description=Dovecot IMAP server ${{ inputs.VERSION }} running in confined mode
             org.opencontainers.image.licenses=CC-BY-SA-4.0
             org.opencontainers.image.authors=dovecot@dovecot.org
+      - name: Attest rootless image
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ vars.REGISTRY }}/dovecot
+          subject-digest: ${{ steps.build-rootless.outputs.digest }}
+          push-to-registry: true
   test:
     needs: [build]
     strategy:
@@ -171,6 +195,12 @@ jobs:
           docker exec dovecot-${{ inputs.VERSION }} imaptest host=localhost port=31143 pass=swordfish secs=5 user=testuser mbox=/dovecot.mbox
           docker kill dovecot-${{ inputs.VERSION }}
   publish:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     needs: [test]
     strategy:
       matrix:
@@ -194,6 +224,19 @@ jobs:
             --platforms linux/amd64,linux/arm64 \
             --template ${{ vars.REGISTRY }}/dovecot:${{ matrix.type }}-ARCH \
             --target ${{ vars.REGISTRY }}/dovecot:${{ matrix.type }}
+      - name: Get manifest digest
+        id: digest
+        run: |
+          d=$(docker buildx imagetools inspect \
+                "${{ vars.REGISTRY }}/dovecot:${{ matrix.type }}" \
+                --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+      - name: Attest multi-arch image
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ vars.REGISTRY }}/dovecot
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
   publish_latest:
     if: ${{ inputs.LATEST == true }}
     needs: [publish]
@@ -207,12 +250,13 @@ jobs:
           registry: ${{ vars.REGISTRY }}
           username: ${{ github.repository_owner }}
           password: ${{ github.token }}
+      # publish_latest
       - name: Tag latest images
         run: |
-          for tag in -root -dev ''; do
-            docker pull ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$tag
-            docker tag ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$tag ${{ vars.REGISTRY }}/dovecot:latest$tag
-            docker push ${{ vars.REGISTRY }}/dovecot:latest$tag
+          for t in -root -dev ''; do
+            docker buildx imagetools create \
+              -t ${{ vars.REGISTRY }}/dovecot:latest$t \
+              ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$t
           done
   publish_dockerhub:
     if: ${{ inputs.PUBLISH == true }}
@@ -232,34 +276,15 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Republish images to docker.io
+      - name: Copy images to docker.io
         run: |
-          for stage in "-root" "-dev" ""; do
-            for arch in amd64 arm64; do
-               docker pull --platform $arch ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$stage-$arch && \
-               docker tag ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$stage-$arch dovecot/dovecot:${{ inputs.VERSION }}$stage-$arch && \
-               docker push dovecot/dovecot:${{ inputs.VERSION }}$stage-$arch
-            done
-          done
-      - name: Publish multiarch manifests
-        run: |
-          for stage in "-root" "-dev" ""; do
-            # then create manifests
-            docker run --rm mplatform/manifest-tool:v2.2.1 --username ${{ secrets.DOCKERHUB_USERNAME }} --password ${{ secrets.DOCKERHUB_TOKEN }} push from-args \
-                    --platforms linux/amd64,linux/arm64 \
-                    --template dovecot/dovecot:${{ inputs.VERSION }}$stage-ARCH \
-                    --target dovecot/dovecot:${{ inputs.VERSION }}$stage
-          done
-      - name: Push latest tag to docker registry
-        if: ${{ inputs.LATEST == true }}
-        run: "for stage in \"-root\" \"-dev\" \"\"; do \n  for arch in amd64 arm64; do\n     docker pull --platform $arch dovecot/dovecot:${{ inputs.VERSION }}$stage-$arch && \\\n     docker tag dovecot/dovecot:${{ inputs.VERSION }}$stage-$arch dovecot/dovecot:latest$stage-$arch && \\\n     docker push dovecot/dovecot:latest$stage-$arch\n  done\ndone\n"
-      - name: Publish latest multiarch manifests
-        if: ${{ inputs.LATEST == true }}
-        run: |
-          for stage in "-root" "-dev" ""; do
-            # then create manifests
-            docker run --rm mplatform/manifest-tool:v2.2.1 --username ${{ secrets.DOCKERHUB_USERNAME }} --password ${{ secrets.DOCKERHUB_TOKEN }} push from-args \
-                    --platforms linux/amd64,linux/arm64 \
-                    --template dovecot/dovecot:latest$stage-ARCH \
-                    --target dovecot/dovecot:latest$stage
+          for t in -root -dev ''; do
+            docker buildx imagetools create \
+              -t dovecot/dovecot:${{ inputs.VERSION }}$t \
+              ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$t
+            if [ "${{ inputs.LATEST }}" = "true" ]; then
+              docker buildx imagetools create \
+                -t dovecot/dovecot:latest$t \
+                ${{ vars.REGISTRY }}/dovecot:${{ inputs.VERSION }}$t
+            fi
           done
