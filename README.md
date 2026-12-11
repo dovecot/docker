@@ -74,6 +74,14 @@ docker buildx build --tag dovecot/dovecot:2.4.x --build-arg DOVECOT_VERSION=2.4.
 
 to build the image. Version must exist in dovecot/core and pigeonhole/core repositories. `CONFIG_VERSION` refers to config/ directory.
 
+Verifying images
+----------------
+
+You can use [cosign](https://docs.sigstore.dev/cosign/verifying/verify/) to verify the images since v2.4.5.
+
+```sh
+cosign verify dovecot/dovecot:latest --certificate-identity https://github.com/dovecot/docker/.github/workflows/docker-image.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 Help
 ----
